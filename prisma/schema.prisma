@@ -1,0 +1,359 @@
+// NoelFoods CRM — Prisma schema
+// Phase 00: 3 models auth (User, Session, LoginAttempt).
+// Phases sau append models qua migrations rải rác (Product, Customer, Order, Invoice, InventoryMovement, AuditLog...).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  // Prisma 7: connection URL chuyển sang prisma.config.ts (migrate) + adapter (runtime).
+  provider = "postgresql"
+}
+
+// ===== AUTH & SECURITY (Phase 00) =====
+
+enum UserRole {
+  ADMIN // Toàn quyền — chủ kho
+  STAFF // Nhân viên (role-ready, mặc định Phase 00 chỉ 1 admin)
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  username     String   @unique
+  passwordHash String   // argon2id (Bun.password)
+  role         UserRole @default(STAFF)
+  createdAt    DateTime @default(now())
+
+  sessions Session[]
+  auditLogs AuditLog[]
+  inventoryMovements InventoryMovement[]
+  orders Order[]
+  transactions Transaction[]
+
+  @@index([username])
+}
+
+model Session {
+  id        Int      @id @default(autoincrement())
+  token     String   @unique // crypto.randomBytes(32).toString('hex')
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime // TTL 7 ngày
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model LoginAttempt {
+  // Rate-limit: cửa sổ 15 phút, max 5 lần (xử lý ở auth-service Phase 01)
+  id          Int      @id @default(autoincrement())
+  ip          String
+  username    String
+  count       Int      @default(1)
+  windowStart DateTime
+  updatedAt   DateTime @updatedAt
+
+  @@unique([ip, username, windowStart])
+  @@index([ip, username])
+}
+
+model AuditLog {
+  // Append-only audit trail. Phase 01: login/logout. Phase 02-04: domain actions.
+  id        BigInt   @id @default(autoincrement())
+  userId    Int?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action    String
+  entity    String?
+  entityId  String?
+  ip        String?
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([createdAt])
+  @@index([action])
+}
+
+// ===== PRODUCTS & INVENTORY (Phase 02) =====
+
+enum MovementReason {
+  initial // nhập kho ban đầu
+  sale // bán (Phase 03)
+  return // trả hàng
+  adjustment // hao hụt / rã đông / hư hỏng
+  transfer // chuyển kho (reserved)
+}
+
+model Category {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique
+  active    Boolean  @default(true)
+  products  Product[]
+  createdAt DateTime @default(now())
+}
+
+model Unit {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique
+  active    Boolean  @default(true)
+  products  Product[]
+  createdAt DateTime @default(now())
+}
+
+model Product {
+  id         Int                 @id @default(autoincrement())
+  sku        String              @unique
+  name       String
+  categoryId Int
+  category   Category            @relation(fields: [categoryId], references: [id])
+  unitId     Int
+  unit       Unit                @relation(fields: [unitId], references: [id])
+  costPrice  Int // giá vốn (VND đồng, Int — app-layer validate > 0)
+  salePrice  Int // giá bán
+  imageEmoji String?
+  imageUrl   String? // ảnh thật (R2, prefix products/). null → fallback emoji.
+  active     Boolean             @default(true)
+  minStock   Int                 @default(0)
+  createdAt  DateTime            @default(now())
+  inventoryMovements InventoryMovement[]
+  orderItems OrderItem[]
+  runs       AutoPostRun[] // Phase 06.1 — auto-daily-post history
+
+  @@index([sku])
+  @@index([categoryId])
+  @@index([active])
+}
+
+model InventoryMovement {
+  // Append-only (INSERT only). Tồn = SUM(delta) GROUP BY productId.
+  id        Int            @id @default(autoincrement())
+  productId Int
+  product   Product        @relation(fields: [productId], references: [id])
+  delta     Int // + nhập, - xuất
+  reason    MovementReason
+  refType   String? // vd: "Order", "Adjustment"
+  refId     Int?
+  note      String?
+  createdAt DateTime       @default(now())
+  createdBy Int?
+  user      User?          @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([productId, createdAt])
+  @@index([createdAt])
+}
+
+// ===== CUSTOMERS, ORDERS & INVOICES (Phase 03) =====
+
+enum OrderStatus {
+  NEW // web order chờ xác nhận (chưa trừ tồn/hóa đơn)
+  PROCESSING // đang xử lý
+  DONE // hoàn thành
+  CANCELLED // đã hủy
+}
+
+enum OrderSource {
+  POS // tạo tại quầy
+  WEB // đặt hàng online (storefront)
+}
+
+enum PaymentStatus {
+  PAID // đã thanh toán
+  DEBT // công nợ (thanh toán thiếu)
+}
+
+enum PaymentMethod {
+  CASH // tiền mặt
+  TRANSFER // chuyển khoản
+}
+
+enum InvoiceStatus {
+  VALID // hợp lệ
+  VOID // đã hủy/bát thường
+}
+
+enum CustomerTag {
+  VIP // khách VIP (phân loại marketing)
+  THUONG // khách thường
+  LE // khách lẻ (vãng lai)
+}
+
+model Customer {
+  id        Int          @id @default(autoincrement())
+  name      String
+  phone     String       @default("") // normalize VN (warning không block #10)
+  address   String?
+  note      String?
+  tag       CustomerTag  @default(THUONG) // phân loại khách (BUG-1: persist tag)
+  active    Boolean      @default(true) // soft-delete
+  createdAt DateTime     @default(now())
+  // Channel pairing (opaque IDs, not PII). Pair once, resolve state real-time.
+  facebookPsid String? @unique // FB Page-Scoped ID (pair flow phase-02)
+  zaloId       String? @unique // DRY for Zalo bot later
+  orders    Order[]
+
+  @@index([phone])
+  @@index([active])
+  @@index([facebookPsid])
+}
+
+model Order {
+  id              Int           @id @default(autoincrement())
+  code            String        @unique // DH-NNNN
+  customerId      Int
+  customer        Customer      @relation(fields: [customerId], references: [id])
+  date            DateTime
+  status          OrderStatus   @default(PROCESSING)
+  source          OrderSource   @default(POS)
+  payment         PaymentStatus
+  paymentMethod   PaymentMethod
+  discount        Int           @default(0) // VND đồng, 0..subtotal (FREEZE POS UX)
+  vatPct          Int           @default(0) // 0/8/10
+  note            String?
+  createdBy       Int? // nullable cho WEB; FK Restrict (chặn xóa user còn đơn)
+  user            User?         @relation(fields: [createdBy], references: [id], onDelete: Restrict)
+  webRequestId    String?       @unique // UUID idempotency key (WEB only)
+  recipientName   String? // snapshot người nhận (WEB)
+  recipientPhone  String? // snapshot SĐT người nhận (WEB)
+  deliveryAddress String? // snapshot địa chỉ giao (WEB)
+  createdAt       DateTime      @default(now())
+  items           OrderItem[]
+  invoices        Invoice[]
+
+  @@index([date])
+  @@index([status])
+  @@index([customerId])
+}
+
+model OrderSequence {
+  // Bộ đếm mã đơn gap-free. FOR UPDATE trong tx — dùng chung POS + WEB.
+  id         Int      @id @default(autoincrement())
+  prefix     String   @unique @default("DH")
+  nextNumber Int      @default(1)
+  updatedAt  DateTime @updatedAt
+}
+
+model OrderItem {
+  id                Int     @id @default(autoincrement())
+  orderId           Int
+  order             Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId         Int
+  product           Product @relation(fields: [productId], references: [id])
+  name              String // snapshot tên tại thời điểm bán
+  qty               Int
+  unit              String // snapshot đơn vị
+  price             Int // salePrice snapshot (VND)
+  costPriceSnapshot Int // giá vốn snapshot — immune đổi giá Product (#40)
+
+  @@index([orderId])
+  @@index([productId])
+}
+
+model Invoice {
+  // Số liên tục gap-free (InvoiceSequence + FOR UPDATE). Immutable: void + credit note.
+  id              Int           @id @default(autoincrement())
+  code            String        @unique // HDYY-NNNNNN
+  orderId         Int // 1 order → 1 hóa đơn gốc (VALID, parentInvoiceId=null) + N credit note
+  order           Order         @relation(fields: [orderId], references: [id])
+  issuedAt        DateTime      @default(now())
+  status          InvoiceStatus @default(VALID)
+  voidedAt        DateTime?
+  voidReason      String?
+  parentInvoiceId Int? // credit note trỏ hóa đơn gốc
+  parentInvoice   Invoice?      @relation("CreditNotes", fields: [parentInvoiceId], references: [id])
+  creditNotes     Invoice[]     @relation("CreditNotes")
+  createdAt       DateTime      @default(now())
+
+  @@index([issuedAt])
+  @@index([orderId])
+  @@index([parentInvoiceId])
+}
+
+model InvoiceSequence {
+  // Bộ đếm số hóa đơn theo năm. FOR UPDATE trong tx → gap-free (#42).
+  id         Int      @id @default(autoincrement())
+  year       Int      @unique
+  nextNumber Int      @default(1)
+  updatedAt  DateTime @updatedAt
+}
+
+// ===== MONEY FLOW (Phase 04) =====
+
+enum TransactionType {
+  INCOME // thu (vd: thu nợ khách)
+  EXPENSE // chi (Lương, Thuế, Điện, COGS-đông lạnh, Khác)
+}
+
+model Transaction {
+  // Khoản thu/chi ngoài COGS (COGS tính từ OrderItem.costPriceSnapshot).
+  // amount Int VND luôn dương; P&L tính theo type (INCOME +, EXPENSE −).
+  id        Int             @id @default(autoincrement())
+  type      TransactionType
+  category  String // "Lương", "Thuế", "Điện", "Đông lạnh", "Khác", "Thu khách"...
+  amount    Int
+  refType   String?
+  refId     Int?
+  note      String?
+  date      DateTime
+  createdBy Int
+  user      User            @relation(fields: [createdBy], references: [id])
+  createdAt DateTime        @default(now())
+
+  @@index([date])
+  @@index([type])
+  @@index([createdAt])
+}
+
+// ===== AUTO-DAILY-POST (Phase 06.1) =====
+// Tự đăng quảng cáo FB hằng ngày: admin cấu hình schedule → Dokku cron gọi
+// POST /api/cron/auto-post mỗi phút → tick query schedule đến giờ → anti-dedup
+// pick SP → tái dùng pipeline Gemini+R2+Buffer → ghi Run + AuditLog → Telegram.
+// Tick = Dokku external HTTP (KHÔNG setInterval — dyno restart + drift).
+
+enum AutoPostFrequency {
+  DAILY
+  WEEKLY
+}
+
+// AutoPostRun 4 trạng thái — PENDING cho orphan-safe (ghi trước pipeline, finalize sau).
+enum AutoPostRunStatus {
+  PENDING // đang chạy pipeline (crash giữa chừng → stuck, admin thấy + retry manual)
+  SUCCESS // đăng Buffer OK
+  FAILED // pipeline fail (Gemini/R2/caption/buffer) — chờ admin, NO auto-retry
+  SKIPPED // hết SP ảnh — lịch vẫn trôi
+}
+
+model AutoPostSchedule {
+  id         Int               @id @default(autoincrement())
+  channelId  String // Buffer channel id (FB Page)
+  prompt     String // yêu cầu nội dung quảng cáo
+  frequency  AutoPostFrequency
+  daysOfWeek Int[] // 0=CN..6=T7 (WEEKLY dùng; DAILY bỏ qua)
+  times      String[] // HH:mm local (Asia/Ho_Chi_Minh), 1-4 slot
+  active     Boolean           @default(true)
+  nextDueAt  DateTime? // tick compute, null = chưa ready
+  lastRunAt  DateTime?
+  createdBy  Int // scalar FK (KHÔNG relation 2-chieu — KISS, giảm coupling)
+  createdAt  DateTime          @default(now())
+  runs       AutoPostRun[]
+
+  @@index([active, nextDueAt])
+}
+
+model AutoPostRun {
+  id         BigInt            @id @default(autoincrement())
+  scheduleId Int
+  schedule   AutoPostSchedule  @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  productId  Int? // nullable cho SKIPPED (hết SP ảnh) — KHÔNG cascade (RESTRICT: xóa SP có Run bị chặn)
+  product    Product?          @relation(fields: [productId], references: [id])
+  status     AutoPostRunStatus
+  postId     String? // Buffer post id (SUCCESS)
+  imageUrl   String? // ảnh ad đã upload R2 (SUCCESS)
+  error      String? // sanitize msg (FAILED) — KHÔNG raw secret
+  createdAt  DateTime          @default(now())
+
+  @@index([scheduleId, createdAt])
+  @@index([productId, createdAt])
+}

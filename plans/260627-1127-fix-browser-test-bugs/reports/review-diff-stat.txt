@@ -1,0 +1,8 @@
+ prisma/schema.prisma                  | 15 +++++++++++----
+ src/lib/customers.functions.ts        |  4 ++++
+ src/lib/query-keys.ts                 |  1 +
+ src/lib/types.ts                      |  2 ++
+ src/routes/dong-tien.tsx              |  3 +++
+ src/routes/khach-hang.tsx             | 11 +++++++++--
+ src/server/customer-service.server.ts |  1 +
+ 7 files changed, 31 insertions(+), 6 deletions(-)

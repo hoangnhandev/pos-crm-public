@@ -1,0 +1,76 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Dependencies
+node_modules
+
+# Build outputs
+dist
+dist-ssr
+build
+.output
+.vinxi
+.vite
+.nitro
+.tanstack/**
+*.tsbuildinfo
+
+# Env / secrets (KHÔNG commit bao giờ)
+.env
+.env.*
+!.env.example
+.dev.vars
+
+# Wrangler / Cloudflare
+.wrangler/
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.DS_Store
+Thumbs.db
+
+# Databases (local dev)
+*.db
+*.db-journal
+/backend/prisma/*.db
+
+# Test / coverage
+coverage/
+*.lcov
+
+# Claude Code ephemeral / local state (KHÔNG commit)
+.claude/agent-memory/
+.claude/session-state/
+.claude/jobs/
+.claude/teams/
+.claude/settings.local.json
+
+# Serena tooling state (KHÔNG commit)
+.serena/
+
+# npm lockfile — project dùng bun (bun.lock). KHÔNG commit package-lock.json.
+package-lock.json
+
+# Misc
+.cache/
+*.local
+
+# Landing local build/deploy snapshots and assistant-only inputs
+/landing/.next.predeploy-cache-*/
+/landing/out.predeploy-cache-*/
+
+# DB backups (pg_dump output — Phase 05 gpg encrypt)
+backups/

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000">
+  <rect width="1000" height="1000" fill="#f8fafc"/>
+  <rect x="0" y="0" width="80" height="80" fill="#ea580c"/>
+  <g fill="none" stroke="#94a3b8" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="350" y="380" width="300" height="220" rx="20"/>
+    <circle cx="420" cy="440" r="24"/>
+    <path d="M350 560 L470 460 L560 520 L650 440 L650 600 L350 600 Z"/>
+  </g>
+  <text x="500" y="680" font-family="sans-serif" font-size="36" fill="#64748b" text-anchor="middle">Ảnh đang cập nhật</text>
+</svg>

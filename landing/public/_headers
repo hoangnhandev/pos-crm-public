@@ -1,0 +1,14 @@
+# CSP img-src cho phép ảnh sản phẩm public trên Cloudflare R2 (https://*.r2.dev),
+# đồng bộ với src/server/security.server.ts; connect-src cho phép API CRM Withly POS.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: geolocation=(), microphone=(), camera=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.r2.dev; connect-src 'self' https://pos-crm-template.withly.org; font-src 'self'; frame-src https://www.google.com; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'
+
+/gio-hang/*
+  X-Robots-Tag: noindex, nofollow
+
+/dat-hang/*
+  X-Robots-Tag: noindex, nofollow

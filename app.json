@@ -1,0 +1,10 @@
+{
+  "cron": [
+    {
+      "_comment": "Auto-post tick: trigger /api/cron/auto-post mỗi 5 phút. concurrency_policy=forbid chống tick chồng. 5ph (không mỗi phút) vì mỗi tick = 1 dokku run container — 5x nhẹ hơn, grace 15ph nên đủ chính xác. Script file tránh quoting hell trong Dokku bashenv eval.",
+      "command": "node scripts/cron-auto-post.mjs",
+      "schedule": "*/5 * * * *",
+      "concurrency_policy": "forbid"
+    }
+  ]
+}

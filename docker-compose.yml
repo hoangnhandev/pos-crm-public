@@ -1,0 +1,24 @@
+# Postgres local để test Prisma migration thật (Phase 00+).
+# Production dùng Dokku Postgres (docker-compose KHÔNG dùng prod).
+# Start: `docker compose up -d`. Stop: `docker compose down`. Reset data: `-v`.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: noelfoods-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nf
+      POSTGRES_PASSWORD: nf
+      POSTGRES_DB: noelfoods
+    ports:
+      - "5433:5432"
+    volumes:
+      - nf_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nf -d noelfoods"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  nf_pgdata:

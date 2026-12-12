@@ -1,0 +1,194 @@
+diff --git a/prisma/schema.prisma b/prisma/schema.prisma
+index 34e910d..2b5c3e8 100644
+--- a/prisma/schema.prisma
++++ b/prisma/schema.prisma
+@@ -166,14 +166,21 @@ enum InvoiceStatus {
+   VOID // đã hủy/bát thường
+ }
+ 
++enum CustomerTag {
++  VIP // khách VIP (phân loại marketing)
++  THUONG // khách thường
++  LE // khách lẻ (vãng lai)
++}
++
+ model Customer {
+-  id        Int      @id @default(autoincrement())
++  id        Int          @id @default(autoincrement())
+   name      String
+-  phone     String   @default("") // normalize VN (warning không block #10)
++  phone     String       @default("") // normalize VN (warning không block #10)
+   address   String?
+   note      String?
+-  active    Boolean  @default(true) // soft-delete
+-  createdAt DateTime @default(now())
++  tag       CustomerTag  @default(THUONG) // phân loại khách (BUG-1: persist tag)
++  active    Boolean      @default(true) // soft-delete
++  createdAt DateTime     @default(now())
+   orders    Order[]
+ 
+   @@index([phone])
+diff --git a/src/lib/customers.functions.ts b/src/lib/customers.functions.ts
+index c69c985..d35e364 100644
+--- a/src/lib/customers.functions.ts
++++ b/src/lib/customers.functions.ts
+@@ -26,6 +26,7 @@ export const createCustomer = createServerFn({ method: "POST" })
+         phone: normalizePhone(data.phone),
+         address: data.address ?? null,
+         note: data.note ?? null,
++        tag: (data.tag ?? "thuong").toUpperCase() as "VIP" | "THUONG" | "LE",
+       },
+     });
+     await logAudit({
+@@ -52,6 +53,9 @@ export const updateCustomer = createServerFn({ method: "POST" })
+           address: patch.address ? patch.address : null,
+         }),
+         ...(patch.note !== undefined && { note: patch.note ? patch.note : null }),
++        ...(patch.tag !== undefined && {
++          tag: patch.tag.toUpperCase() as "VIP" | "THUONG" | "LE",
++        }),
+       },
+     });
+     await logAudit({
+diff --git a/src/lib/query-keys.ts b/src/lib/query-keys.ts
+index 8e1946a..cc227cf 100644
+--- a/src/lib/query-keys.ts
++++ b/src/lib/query-keys.ts
+@@ -14,6 +14,7 @@ export const qk = {
+   transactions: ["transactions"] as const,
+   summary: ["summary"] as const,
+   pnl: (range: string) => ["pnl", range] as const,
++  pnlAll: ["pnl"] as const, // prefix — invalidate P&L mọi range sau CRUD giao dịch (BUG-2)
+   revenueByDay: (days: number) => ["revenue-by-day", days] as const,
+   expensesByCategory: (range: string) => ["expenses-by-category", range] as const,
+   users: ["users"] as const,
+diff --git a/src/lib/types.ts b/src/lib/types.ts
+index 3f693f3..e2c14fd 100644
+--- a/src/lib/types.ts
++++ b/src/lib/types.ts
+@@ -98,6 +98,7 @@ export type CustomerDTO = {
+   phone: string;
+   address: string | null;
+   note: string | null;
++  tag: "vip" | "thuong" | "le"; // lowercase client form; server maps to/from CustomerTag enum
+   active: boolean;
+ };
+ 
+@@ -188,6 +189,7 @@ export const customerInputSchema = z.object({
+   phone: z.string().trim().max(32).default(""),
+   address: z.string().trim().max(500).optional(),
+   note: z.string().trim().max(500).optional(),
++  tag: z.enum(["vip", "thuong", "le"]).default("thuong"),
+ });
+ export type CustomerInput = z.infer<typeof customerInputSchema>;
+ 
+diff --git a/src/routes/dong-tien.tsx b/src/routes/dong-tien.tsx
+index 8b57691..89e135e 100644
+--- a/src/routes/dong-tien.tsx
++++ b/src/routes/dong-tien.tsx
+@@ -103,6 +103,7 @@ function CashflowPage() {
+     onSuccess: () => {
+       qc.invalidateQueries({ queryKey: qk.transactions });
+       qc.invalidateQueries({ queryKey: qk.summary });
++      qc.invalidateQueries({ queryKey: qk.pnlAll });
+       setOpenCreate(false);
+       toast.success("Đã thêm giao dịch");
+     },
+@@ -113,6 +114,7 @@ function CashflowPage() {
+     onSuccess: () => {
+       qc.invalidateQueries({ queryKey: qk.transactions });
+       qc.invalidateQueries({ queryKey: qk.summary });
++      qc.invalidateQueries({ queryKey: qk.pnlAll });
+       setEditing(null);
+       toast.success("Đã cập nhật giao dịch");
+     },
+@@ -123,6 +125,7 @@ function CashflowPage() {
+     onSuccess: () => {
+       qc.invalidateQueries({ queryKey: qk.transactions });
+       qc.invalidateQueries({ queryKey: qk.summary });
++      qc.invalidateQueries({ queryKey: qk.pnlAll });
+       setDeleting(null);
+       toast.success("Đã xóa giao dịch");
+     },
+diff --git a/src/server/customer-service.server.ts b/src/server/customer-service.server.ts
+index c8c5365..b937a7c 100644
+--- a/src/server/customer-service.server.ts
++++ b/src/server/customer-service.server.ts
+@@ -12,6 +12,7 @@ export function toCustomerDTO(row: Customer): CustomerDTO {
+     phone: row.phone,
+     address: row.address,
+     note: row.note,
++    tag: row.tag.toLowerCase() as "vip" | "thuong" | "le",
+     active: row.active,
+   };
+ }
+diff --git a/src/routes/dong-tien.tsx b/src/routes/dong-tien.tsx
+index 8b57691..89e135e 100644
+--- a/src/routes/dong-tien.tsx
++++ b/src/routes/dong-tien.tsx
+@@ -103,6 +103,7 @@ function CashflowPage() {
+     onSuccess: () => {
+       qc.invalidateQueries({ queryKey: qk.transactions });
+       qc.invalidateQueries({ queryKey: qk.summary });
++      qc.invalidateQueries({ queryKey: qk.pnlAll });
+       setOpenCreate(false);
+       toast.success("Đã thêm giao dịch");
+     },
+@@ -113,6 +114,7 @@ function CashflowPage() {
+     onSuccess: () => {
+       qc.invalidateQueries({ queryKey: qk.transactions });
+       qc.invalidateQueries({ queryKey: qk.summary });
++      qc.invalidateQueries({ queryKey: qk.pnlAll });
+       setEditing(null);
+       toast.success("Đã cập nhật giao dịch");
+     },
+@@ -123,6 +125,7 @@ function CashflowPage() {
+     onSuccess: () => {
+       qc.invalidateQueries({ queryKey: qk.transactions });
+       qc.invalidateQueries({ queryKey: qk.summary });
++      qc.invalidateQueries({ queryKey: qk.pnlAll });
+       setDeleting(null);
+       toast.success("Đã xóa giao dịch");
+     },
+diff --git a/src/routes/khach-hang.tsx b/src/routes/khach-hang.tsx
+index f3dcde9..15da020 100644
+--- a/src/routes/khach-hang.tsx
++++ b/src/routes/khach-hang.tsx
+@@ -123,7 +123,7 @@ function dtoToView(c: CustomerDTO): Customer {
+     totalOrders: 0,
+     totalRevenue: 0,
+     debt: 0,
+-    tag: /^khách lẻ/i.test(c.name.trim()) ? "le" : "thuong",
++    tag: c.tag,
+     createdAt: "",
+     note: note || undefined,
+     orders: [],
+@@ -483,7 +483,13 @@ function CustomerDialog({
+   onOpenChange: (v: boolean) => void;
+   existingPhones: string[];
+   submitting: boolean;
+-  onSubmit: (v: { name: string; phone: string; address?: string; note?: string }) => void;
++  onSubmit: (v: {
++    name: string;
++    phone: string;
++    tag: CustomerTag;
++    address?: string;
++    note?: string;
++  }) => void;
+ }) {
+   const [form, setForm] = useState<FormState>(EMPTY);
+   const [errors, setErrors] = useState<Partial<Record<keyof FormState, string>>>({});
+@@ -528,6 +534,7 @@ function CustomerDialog({
+     onSubmit({
+       name: form.name.trim(),
+       phone: form.phone.trim(),
++      tag: form.tag,
+       address: form.address.trim() || undefined,
+       note: form.note.trim() || undefined,
+     });
+=== migration.sql (new) ===
+-- CreateEnum
+CREATE TYPE "CustomerTag" AS ENUM ('VIP', 'THUONG', 'LE');
+
+-- AlterTable
+ALTER TABLE "Customer" ADD COLUMN     "tag" "CustomerTag" NOT NULL DEFAULT 'THUONG';
